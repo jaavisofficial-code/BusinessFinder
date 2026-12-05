@@ -7,6 +7,9 @@ type Props = {
   found: number;
   withEmail: number;
   searching: boolean;
+  /** Logged in but still looking at the preview: it unlocks as soon as it can. */
+  signedIn: boolean;
+  unlocking: boolean;
   onOpen: (v: AuthView) => void;
   children: ReactNode;
 };
@@ -15,7 +18,7 @@ type Props = {
  * Signed-out preview. The rows underneath hold placeholder text from the server (the real
  * names, emails and phones are never sent), blurred so the page still shows what you'd get.
  */
-export default function LockedResults({ found, withEmail, searching, onOpen, children }: Props) {
+export default function LockedResults({ found, withEmail, searching, signedIn, unlocking, onOpen, children }: Props) {
   const headline = searching
     ? `${found} ${found === 1 ? 'business' : 'businesses'} found so far`
     : `${found} ${found === 1 ? 'business' : 'businesses'} found`;
@@ -35,21 +38,37 @@ export default function LockedResults({ found, withEmail, searching, onOpen, chi
               <rect x="4.5" y="10.5" width="15" height="10" rx="2" /><path d="M8 10.5V7.5a4 4 0 0 1 8 0v3" />
             </svg>
           </span>
-          <h2 className="mt-4 text-lg font-semibold tracking-tight sm:text-xl">Log in for free to see these results</h2>
-          <p className="mt-2 text-sm text-muted">
-            <span className="text-text">{headline}</span>
-            {withEmail > 0 && <>, <span className="text-text">{withEmail} with email addresses</span></>}.
-            {' '}A free account shows every name, email, website and phone number, with up to 100 results a day.
-          </p>
-          <div className="mt-5 flex flex-col gap-2 sm:flex-row sm:justify-center">
-            <button type="button" onClick={() => onOpen('signup')} className="inline-flex h-11 items-center justify-center rounded-xl bg-accent px-6 text-sm font-semibold text-accent-ink transition hover:brightness-110 cursor-pointer">
-              Sign up free
-            </button>
-            <button type="button" onClick={() => onOpen('login')} className="inline-flex h-11 items-center justify-center rounded-xl border border-line px-6 text-sm font-medium text-text transition hover:border-line-strong cursor-pointer">
-              Log in
-            </button>
-          </div>
-          <p className="mt-3 text-xs text-muted">No credit card needed. Your results unlock right after you log in.</p>
+          {signedIn ? (
+            <>
+              <h2 className="mt-4 text-lg font-semibold tracking-tight sm:text-xl">
+                {unlocking || !searching ? 'Unlocking your results…' : 'You’re logged in'}
+              </h2>
+              <p className="mt-2 text-sm text-muted">
+                {unlocking || !searching
+                  ? 'Your preview is turning into full results. This takes a second.'
+                  : 'Your results will unlock as soon as this search finishes.'}
+              </p>
+              <span className="mx-auto mt-4 block size-5 animate-spin rounded-full border-2 border-line-strong border-t-accent-text motion-reduce:animate-none" aria-hidden />
+            </>
+          ) : (
+            <>
+              <h2 className="mt-4 text-lg font-semibold tracking-tight sm:text-xl">Log in for free to see these results</h2>
+              <p className="mt-2 text-sm text-muted">
+                <span className="text-text">{headline}</span>
+                {withEmail > 0 && <>, <span className="text-text">{withEmail} with email addresses</span></>}.
+                {' '}A free account shows every name, email, website and phone number, with up to 100 results a day.
+              </p>
+              <div className="mt-5 flex flex-col gap-2 sm:flex-row sm:justify-center">
+                <button type="button" onClick={() => onOpen('signup')} className="inline-flex h-11 items-center justify-center rounded-xl bg-accent px-6 text-sm font-semibold text-accent-ink transition hover:brightness-110 cursor-pointer">
+                  Sign up free
+                </button>
+                <button type="button" onClick={() => onOpen('login')} className="inline-flex h-11 items-center justify-center rounded-xl border border-line px-6 text-sm font-medium text-text transition hover:border-line-strong cursor-pointer">
+                  Log in
+                </button>
+              </div>
+              <p className="mt-3 text-xs text-muted">No credit card needed. Your results unlock right after you log in, with no new search.</p>
+            </>
+          )}
         </div>
       </div>
     </div>

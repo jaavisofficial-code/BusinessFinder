@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { toCsv } from '@/lib/csv';
-import { LIMIT_OPTIONS } from '@/lib/types';
+import { LIMIT_OPTIONS, type SearchState } from '@/lib/types';
 import { applyView, paginate, PAGE_SIZE, type ViewOptions } from '@/lib/view';
 import { timeUntil, useAccount } from '@/hooks/useAccount';
 import { useNow } from '@/hooks/useNow';
@@ -48,9 +48,28 @@ function clearUrlParams(...names: string[]) {
 /** A link back to this exact search, used to re-run it after logging in. */
 const searchPath = (q: string, n: number) => `/?${new URLSearchParams({ q, n: String(n) })}`;
 
+// A signed-out preview (with its sealed real results) is kept in this browser for a while, so it
+// survives leaving the page to sign in with Google or to click the confirmation email.
+const PREVIEW_KEY = 'businessfinder:preview';
+const PREVIEW_MAX_AGE_MS = 55 * 60_000; // the server accepts sealed results for 60 minutes
+function savePreview(state: SearchState) {
+  try { localStorage.setItem(PREVIEW_KEY, JSON.stringify({ savedAt: Date.now(), state })); } catch { /* storage full or blocked */ }
+}
+function loadPreview(): SearchState | null {
+  try {
+    const saved = JSON.parse(localStorage.getItem(PREVIEW_KEY) ?? 'null') as { savedAt: number; state: SearchState } | null;
+    if (saved && Date.now() - saved.savedAt < PREVIEW_MAX_AGE_MS && saved.state?.sealed) return saved.state;
+  } catch { /* ignore */ }
+  clearPreview();
+  return null;
+}
+function clearPreview() {
+  try { localStorage.removeItem(PREVIEW_KEY); } catch { /* ignore */ }
+}
+
 export default function BusinessFinder() {
   const account = useAccount();
-  const { state, error, busy, start, stop, reset } = useSearch({ onQuota: account.setQuota });
+  const { state, error, busy, unlocking, start, stop, reset, unlock, restore } = useSearch({ onQuota: account.setQuota });
   const [query, setQuery] = useState('');
   const [limit, setLimit] = useState(25);
   const [view, setView] = useState<ViewOptions>({ text: '', onlyEmail: false, onlyWebsite: false });
@@ -84,34 +103,60 @@ export default function BusinessFinder() {
     setLimit(n);
     setPage(1);
     setView({ text: '', onlyEmail: false, onlyWebsite: false });
+    clearPreview();
     void start(q, n);
   };
 
-  // Back from login/sign-up with ?q=…&n=…: run that search again, now with full results.
+  // Back from Google sign-in or the confirmation email: put the saved preview back (it unlocks
+  // below), or, if there's none, run the search from ?q=…&n=… again.
   const resumed = useRef(false);
   const searchRef = useRef(search);
-  useEffect(() => { searchRef.current = search; });
+  const showSaved = (saved: SearchState) => {
+    setQuery(saved.query);
+    setLimit(saved.requested);
+    restore(saved);
+  };
+  const showSavedRef = useRef(showSaved);
+  useEffect(() => { searchRef.current = search; showSavedRef.current = showSaved; });
   useEffect(() => {
     if (resumed.current || !account.ready) return;
-    const q = params.get('q')?.trim();
-    if (!q) return;
     resumed.current = true;
+    const q = params.get('q')?.trim();
     const n = Number(params.get('n'));
-    clearUrlParams('q', 'n');
-    if (account.user) searchRef.current(q, (LIMIT_OPTIONS as readonly number[]).includes(n) ? n : 25);
+    if (q) clearUrlParams('q', 'n');
+    if (!account.user) return;
+    const saved = loadPreview();
+    if (saved) {
+      showSavedRef.current(saved);
+    } else if (q) {
+      searchRef.current(q, (LIMIT_OPTIONS as readonly number[]).includes(n) ? n : 25);
+    }
   }, [account.ready, account.user, params]);
 
-  // Signed in while looking at a blurred preview: run the same search again with full results.
-  const previewToUnlock = state?.access === 'preview' && !busy ? { q: state.query, n: state.requested } : null;
-  const unlockRef = useRef(previewToUnlock);
-  useEffect(() => { unlockRef.current = previewToUnlock; });
-  const userId = account.user?.id ?? null;
-  const lastUser = useRef<string | null>(null);
+  // Keep the latest finished preview, in case the visitor leaves to sign in.
   useEffect(() => {
-    const was = lastUser.current;
-    lastUser.current = userId;
-    if (!was && userId && unlockRef.current) searchRef.current(unlockRef.current.q, unlockRef.current.n);
-  }, [userId]);
+    if (state?.access === 'preview' && state.sealed && !busy) savePreview(state);
+  }, [state, busy]);
+
+  // Signed in while a blurred preview is on screen: unlock its real results, no new search.
+  // (If the preview is still running, this waits for it to finish.)
+  const userId = account.user?.id ?? null;
+  const handledPreview = useRef<string | null>(null);
+  useEffect(() => {
+    if (!userId || !state || state.access !== 'preview' || busy) return;
+    const key = state.sealed ?? `rerun:${state.query}:${state.requested}`;
+    if (handledPreview.current === key) return;
+    handledPreview.current = key;
+    if (state.sealed) {
+      const { query: q, requested } = state;
+      void unlock(state.sealed).then((ok) => {
+        clearPreview();
+        if (!ok) searchRef.current(q, requested); // expired: search again
+      });
+    } else {
+      searchRef.current(state.query, state.requested); // nothing sealed (e.g. no results): search again
+    }
+  }, [userId, state, busy, unlock]);
 
   // A finished search changes what's left today.
   const { refreshQuota } = account;
@@ -200,7 +245,18 @@ export default function BusinessFinder() {
           <section className="mt-8 space-y-5 pb-16" aria-label="Results">
             <StatusBar state={state} onStop={busy ? stop : undefined} />
 
-            {state.access === 'full' && state.limit < state.requested && (
+            {state.unlocked && state.places.length < state.requested && (
+              <div className="flex flex-col gap-2 rounded-2xl border border-line bg-surface px-4 py-3 text-sm sm:flex-row sm:items-center sm:justify-between">
+                <span className="text-muted">
+                  These are the <span className="text-text">{state.places.length}</span> businesses from your preview. You asked for {state.requested}.
+                </span>
+                <button type="button" onClick={() => search(state.query, state.requested)} disabled={busy} className="shrink-0 rounded-xl bg-accent px-4 py-2 text-sm font-semibold text-accent-ink transition hover:brightness-110 cursor-pointer disabled:opacity-60">
+                  Get all {state.requested}
+                </button>
+              </div>
+            )}
+
+            {state.access === 'full' && !state.unlocked && state.limit < state.requested && (
               <p className="text-sm text-muted">
                 You had {state.limit} free {state.limit === 1 ? 'result' : 'results'} left today, so this search is capped at {state.limit}.
               </p>
@@ -211,6 +267,8 @@ export default function BusinessFinder() {
                 found={state.places.length}
                 withEmail={state.places.filter((p) => p.emails.length).length}
                 searching={busy}
+                signedIn={!!account.user}
+                unlocking={unlocking}
                 onOpen={openAuth}
               >
                 <ResultsTable places={state.places} offset={0} />

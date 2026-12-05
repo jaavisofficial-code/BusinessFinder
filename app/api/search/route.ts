@@ -2,13 +2,14 @@ import type { NextRequest } from 'next/server';
 import { clientIp } from '@/lib/ip';
 import { createRedactor } from '@/lib/redact';
 import { currentUserId } from '@/lib/supabase/server';
-import { LIMIT_OPTIONS, PREVIEW_LIMIT, type SearchEvent } from '@/lib/types';
+import { LIMIT_OPTIONS, PREVIEW_LIMIT, type Place, type SearchEvent } from '@/lib/types';
 import { getBrowser } from '@/server/browser';
 import { findEmails } from '@/server/crawl';
 import { createCooldown, createGate, createRateLimiter } from '@/server/limits';
 import { listPlaces, newMapsContext, scrapePlaces } from '@/server/maps';
 import { refundResults, reserveResults, validTimezone, type Reservation } from '@/server/quota';
 import { BLOCKED_MESSAGE, FAILED_MESSAGE, runSearch } from '@/server/runSearch';
+import { sealResults, sealSecret } from '@/server/seal';
 
 // Vercel stops a function after this many seconds (Hobby allows up to 300).
 export const maxDuration = 300;
@@ -73,6 +74,8 @@ export async function POST(req: NextRequest) {
   }
   const runLimit = reservation ? reservation.granted : Math.min(limit, PREVIEW_LIMIT);
   const redact = reservation ? null : createRedactor();
+  // Previews keep the real results so they can be sealed and unlocked after logging in.
+  const realPlaces = redact ? new Map<string, Place>() : null;
   let delivered = 0;
 
   const abort = new AbortController();
@@ -84,6 +87,13 @@ export async function POST(req: NextRequest) {
       let open = true;
       const write = (real: SearchEvent) => {
         if (!open) return;
+        if (realPlaces) {
+          if (real.type === 'place') realPlaces.set(real.place.id, real.place);
+          else if (real.type === 'email') {
+            const p = realPlaces.get(real.id);
+            if (p) realPlaces.set(real.id, { ...p, emails: real.emails, emailStatus: real.status });
+          }
+        }
         const e = redact ? redact(real) : real;
         try {
           controller.enqueue(enc.encode(JSON.stringify(e) + '\n'));
@@ -109,6 +119,11 @@ export async function POST(req: NextRequest) {
             { budgetMs: BUDGET_MS, signal: abort.signal, detailTabs: 3, emailConcurrency: 10 },
           );
           if (outcome === 'blocked') cooldown.trigger();
+          const secret = sealSecret();
+          if (realPlaces?.size && secret) {
+            const places = [...realPlaces.values()].map((p) => (p.emailStatus === 'pending' ? { ...p, emailStatus: 'none' as const } : p));
+            write({ type: 'sealed', token: sealResults({ query, requested: limit, places }, secret) });
+          }
         } catch (err) {
           // e.g. the browser failed to start
           console.error('[search] could not start:', err);

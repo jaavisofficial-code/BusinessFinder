@@ -1,7 +1,7 @@
 import type { Place, SearchEvent, SearchState } from './types';
 
 export function initialState(query: string, limit: number): SearchState {
-  return { query, requested: limit, limit, access: null, quota: null, status: 'starting', phase: null, listed: 0, places: [], emailsChecked: 0, error: null, partial: false };
+  return { query, requested: limit, limit, access: null, quota: null, status: 'starting', phase: null, listed: 0, places: [], emailsChecked: 0, error: null, partial: false, sealed: null };
 }
 
 /** Pending emails can't change once the search has ended: show them as "none found". */
@@ -10,6 +10,8 @@ const settle = (places: Place[]) => places.map((p) => (p.emailStatus === 'pendin
 /** Pure reducer: the browser rebuilds the search from the server's event stream. */
 export function applyEvent(s: SearchState, e: SearchEvent): SearchState {
   switch (e.type) {
+    case 'sealed':
+      return { ...s, sealed: e.token };
     case 'access':
       return { ...s, access: e.access, limit: e.limit, quota: e.quota };
     case 'phase':

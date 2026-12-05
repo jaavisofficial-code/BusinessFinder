@@ -1,5 +1,19 @@
 // Public settings: safe in the browser. Supabase calls the public key "publishable" (new) or "anon" (legacy).
-export const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL ?? '';
+export const SUPABASE_URL = projectUrl(process.env.NEXT_PUBLIC_SUPABASE_URL);
+
+/**
+ * Just "https://<ref>.supabase.co". The dashboard also shows longer addresses such as ".../rest/v1/";
+ * pasting one of those makes every auth call fail with "No API key found in request".
+ */
+export function projectUrl(raw: string | undefined): string {
+  const value = raw?.trim();
+  if (!value) return '';
+  try {
+    return new URL(value).origin;
+  } catch {
+    return '';
+  }
+}
 export const SUPABASE_PUBLIC_KEY = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || '';
 
 /** False until the Supabase environment variables are set; the app then runs in preview-only mode. */

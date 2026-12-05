@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { applyEvent, initialState, splitLines, stopSearch } from '@/lib/searchState';
-import type { Quota, SearchErrorCode, SearchState } from '@/lib/types';
+import type { Place, Quota, SearchErrorCode, SearchState } from '@/lib/types';
 import { browserTimezone, timeUntil } from './useAccount';
 
 const BUSY_RETRIES = 4;
@@ -114,6 +114,46 @@ export function useSearch({ onQuota }: { onQuota?: (q: Quota) => void } = {}) {
     setState((s) => (s ? stopSearch(s) : s));
   }, []);
 
+  /**
+   * After logging in: swap a blurred preview for its real results (sealed by the server), without
+   * searching again. Returns false if the preview can't be unlocked (expired), so the caller can re-search.
+   */
+  const [unlocking, setUnlocking] = useState(false);
+  const unlock = useCallback(async (token: string): Promise<boolean> => {
+    setUnlocking(true);
+    setError(null);
+    try {
+      const res = await fetch('/api/unlock', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token, timezone: browserTimezone() }),
+        cache: 'no-store',
+      });
+      const body = (await res.json().catch(() => ({}))) as { places?: Place[]; quota?: Quota; error?: string };
+      if (body.quota) onQuotaRef.current?.(body.quota);
+      if (res.ok && body.places) {
+        const places = body.places;
+        setState((s) => s && { ...s, status: 'done', phase: null, access: 'full', limit: places.length, places, quota: body.quota ?? null, sealed: null, unlocked: true });
+        return true;
+      }
+      if (res.status === 429 && body.quota) setError(quotaMessage(body.quota));
+      else if (res.status !== 410) setError('We couldn’t unlock these results. Please search again.');
+      return res.status === 410 ? false : true;
+    } catch {
+      setError(MESSAGES.OFFLINE);
+      return true;
+    } finally {
+      setUnlocking(false);
+    }
+  }, []);
+
+  /** Puts back a saved preview (e.g. after the round trip to Google sign-in). */
+  const restore = useCallback((saved: SearchState) => {
+    ctrl.current?.abort();
+    setError(null);
+    setState(saved);
+  }, []);
+
   const reset = useCallback(() => {
     ctrl.current?.abort();
     ctrl.current = null;
@@ -132,5 +172,5 @@ export function useSearch({ onQuota }: { onQuota?: (q: Quota) => void } = {}) {
     return () => window.removeEventListener('beforeunload', warn);
   }, [busy]);
 
-  return { state, error, busy, start, stop, reset };
+  return { state, error, busy, unlocking, start, stop, reset, unlock, restore };
 }

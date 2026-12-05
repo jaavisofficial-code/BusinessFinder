@@ -44,6 +44,10 @@ export type SearchState = {
   error: SearchError | null;
   /** True when the server finished early to stay inside its time limit. */
   partial: boolean;
+  /** Signed-out previews: the real results, encrypted by the server, to unlock after logging in. */
+  sealed: string | null;
+  /** True when these results came from unlocking a preview after logging in. */
+  unlocked?: boolean;
 };
 
 /** One line of the NDJSON stream sent by POST /api/search. */
@@ -55,6 +59,7 @@ export type SearchEvent =
   | { type: 'email'; id: string; emails: string[]; status: EmailStatus }
   | { type: 'done'; partial: boolean }
   | { type: 'error'; code: SearchErrorCode; message: string }
+  | { type: 'sealed'; token: string }
   | { type: 'ping' };
 
 export const LIMIT_OPTIONS = [10, 25, 50, 100] as const;

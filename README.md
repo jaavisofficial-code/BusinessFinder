@@ -51,7 +51,7 @@ Browser ──POST /api/search──▶ one Vercel function (up to 300 s)
 
 | Variable | Where to find it |
 |---|---|
-| `NEXT_PUBLIC_SUPABASE_URL` | Supabase → Project Settings → API |
+| `NEXT_PUBLIC_SUPABASE_URL` | The **Project URL**, e.g. `https://abcd.supabase.co`, from the **Connect** button or Project Settings → Data API. Not the `…/rest/v1/` address. |
 | `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | The publishable key (`sb_publishable_…`). The legacy `anon` key also works, under the name `NEXT_PUBLIC_SUPABASE_ANON_KEY`. |
 | `SUPABASE_SECRET_KEY` | The secret key (`sb_secret_…`). The legacy `service_role` key also works, under the name `SUPABASE_SERVICE_ROLE_KEY`. **Server only, never share it.** |
 
@@ -105,4 +105,7 @@ To include the live Google Maps test, use `LIVE=1 npm test` (bash) or `$env:LIVE
 - **Rate limits apply per instance.** The per-visitor rate limit and concurrency cap live in memory and are
   best-effort. The daily allowance is exact, because it lives in the database.
 - **The Vercel Hobby plan is for personal, non-commercial use.** Commercial use needs Vercel Pro.
+- **Logging in keeps the preview.** A signed-out preview also carries its real results, encrypted with a server-only
+  key the browser can't read. After logging in (even via Google or the confirmation email, within an hour), the page
+  swaps the blurred rows for the real ones without searching again. They count toward the daily allowance.
 - **Not every business publishes an email.** In testing, about 6 in 10 had one on their website.
