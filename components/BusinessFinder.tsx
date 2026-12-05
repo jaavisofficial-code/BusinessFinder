@@ -1,17 +1,29 @@
 'use client';
 
-import Image from 'next/image';
-import { useMemo, useState } from 'react';
+import Link from 'next/link';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { toCsv } from '@/lib/csv';
+import { LIMIT_OPTIONS, PREVIEW_LIMIT } from '@/lib/types';
 import { applyView, paginate, PAGE_SIZE, type ViewOptions } from '@/lib/view';
-import { useSearchJob } from '@/hooks/useSearchJob';
+import { timeUntil, useAccount } from '@/hooks/useAccount';
+import { useNow } from '@/hooks/useNow';
+import { useSearch } from '@/hooks/useSearch';
+import AccountArea, { authHref } from './AccountArea';
+import LockedResults from './LockedResults';
 import Pagination from './Pagination';
 import ResultsTable from './ResultsTable';
 import SearchBar from './SearchBar';
+import SiteHeader from './SiteHeader';
 import StatusBar from './StatusBar';
 import Toolbar from './Toolbar';
 
 const EXAMPLES = ['Dental clinics in Austin, TX', 'Law firms in Chicago', 'Software houses in Islamabad', 'Coffee roasters in Seattle'];
+
+const PERKS = [
+  { title: '100 free results a day', body: 'Create a free account. No credit card, no trial that runs out.' },
+  { title: 'Resets at your midnight', body: 'Your daily allowance renews at midnight wherever you are in the world.' },
+  { title: 'Export to CSV', body: 'Download names, emails, websites and phones for your sheet or CRM.' },
+];
 
 function downloadCsv(csv: string, query: string) {
   const slug = query.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 50) || 'results';
@@ -23,50 +35,94 @@ function downloadCsv(csv: string, query: string) {
   URL.revokeObjectURL(url);
 }
 
+// The address bar's query string, read without a render/hydration mismatch.
+const noSubscribe = () => () => {};
+const useLocationSearch = () => useSyncExternalStore(noSubscribe, () => window.location.search, () => '');
+
+function clearUrlParams(...names: string[]) {
+  const url = new URL(window.location.href);
+  names.forEach((n) => url.searchParams.delete(n));
+  window.history.replaceState(null, '', url);
+}
+
+/** A link back to this exact search, used to re-run it after logging in. */
+const searchPath = (q: string, n: number) => `/?${new URLSearchParams({ q, n: String(n) })}`;
+
 export default function BusinessFinder() {
-  const { state, error, expired, busy, start, reset } = useSearchJob();
+  const account = useAccount();
+  const { state, error, busy, start, stop, reset } = useSearch({ onQuota: account.setQuota });
   const [query, setQuery] = useState('');
   const [limit, setLimit] = useState(25);
   const [view, setView] = useState<ViewOptions>({ text: '', onlyEmail: false, onlyWebsite: false });
   const [page, setPage] = useState(1);
+  const [welcomeDismissed, setWelcomeDismissed] = useState(false);
+  const now = useNow(60_000);
 
-  // Restore the search box when following a shared/refreshed ?job= link.
-  const [syncedJob, setSyncedJob] = useState<string | null>(null);
-  if (state && state.id !== syncedJob) {
-    setSyncedJob(state.id);
-    setQuery((q) => q || state.query);
-    setLimit(state.limit);
-  }
-
-  const filtered = useMemo(() => applyView(state?.places ?? [], view), [state?.places, view]);
-  const current = paginate(filtered, page);
-  const hasResults = !!state && state.places.length > 0;
-  const showHero = !state;
+  const locationSearch = useLocationSearch();
+  const params = useMemo(() => new URLSearchParams(locationSearch), [locationSearch]);
+  const welcome = params.get('welcome') === '1' && !welcomeDismissed;
 
   const search = (q: string, n: number) => {
     setQuery(q);
+    setLimit(n);
     setPage(1);
     setView({ text: '', onlyEmail: false, onlyWebsite: false });
     void start(q, n);
   };
 
+  // Back from login/sign-up with ?q=…&n=…: run that search again, now with full results.
+  const resumed = useRef(false);
+  const searchRef = useRef(search);
+  useEffect(() => { searchRef.current = search; });
+  useEffect(() => {
+    if (resumed.current || !account.ready) return;
+    const q = params.get('q')?.trim();
+    if (!q) return;
+    resumed.current = true;
+    const n = Number(params.get('n'));
+    clearUrlParams('q', 'n');
+    if (account.user) searchRef.current(q, (LIMIT_OPTIONS as readonly number[]).includes(n) ? n : 25);
+  }, [account.ready, account.user, params]);
+
+  // A finished search changes what's left today.
+  const { refreshQuota } = account;
+  const finished = !!state && state.access === 'full' && !busy;
+  useEffect(() => { if (finished) refreshQuota(); }, [finished, refreshQuota]);
+
+  const filtered = useMemo(() => applyView(state?.places ?? [], view), [state?.places, view]);
+  const current = paginate(filtered, page);
+  const hasResults = !!state && state.places.length > 0;
+  const locked = state?.access === 'preview';
+  const showHero = !state;
+  const returnTo = state ? searchPath(state.query, state.requested) : query.trim().length >= 2 ? searchPath(query.trim(), limit) : '/';
+  const ended = state && (state.status === 'done' || state.status === 'stopped');
+
+  const q = account.quota;
+  const left = q ? Math.max(0, q.limit - q.used) : null;
+
   return (
     <div className="mx-auto flex w-full max-w-6xl flex-1 flex-col px-4 sm:px-6">
-      <header className="flex items-center justify-between py-6">
-        <button onClick={() => { reset(); setQuery(''); }} className="flex items-center gap-2.5 cursor-pointer" aria-label="BusinessFinder home">
-          <Image src="/logo-mark.png" alt="" width={32} height={32} priority className="size-8 rounded-lg ring-1 ring-line" />
-          <span className="text-[15px] font-semibold tracking-tight">BusinessFinder</span>
-        </button>
-      </header>
+      <SiteHeader onHome={() => { reset(); setQuery(''); }} right={<AccountArea account={account} returnTo={returnTo} />} />
 
-      <main className={`flex flex-1 flex-col ${showHero ? 'justify-center pb-24' : 'pt-4'}`}>
+      {welcome && (
+        <div role="status" className="mt-2 flex items-center justify-between gap-3 rounded-2xl border border-accent/40 bg-accent/10 px-4 py-3 text-sm">
+          <span>Your email is confirmed. Welcome to BusinessFinder: you have {q?.limit ?? 100} free results to use today.</span>
+          <button type="button" onClick={() => { setWelcomeDismissed(true); clearUrlParams('welcome'); }} className="shrink-0 text-muted hover:text-text cursor-pointer" aria-label="Dismiss">✕</button>
+        </div>
+      )}
+
+      <main className={`flex flex-1 flex-col ${showHero ? 'justify-center pb-16 pt-6 sm:pb-24' : 'pt-4'}`}>
         {showHero && (
           <div className="mb-8 text-center">
+            <span className="mb-5 inline-flex items-center gap-2 rounded-full border border-line bg-surface px-3 py-1 text-xs text-muted">
+              <span className="size-1.5 rounded-full bg-accent-text" aria-hidden />
+              Free to use: 100 results a day with a free account
+            </span>
             <h1 className="text-[2rem] leading-tight font-semibold tracking-tight sm:text-5xl">
               Find businesses.<br /><span className="text-accent-text">Get their emails.</span>
             </h1>
             <p className="mx-auto mt-4 max-w-md text-sm text-muted sm:text-base">
-              Type what you&apos;re looking for and where. We&apos;ll list real businesses with their email, website and phone, up to 100 at a time.
+              Type what you&apos;re looking for and where. We&apos;ll list real businesses with their email, website and phone.
             </p>
           </div>
         )}
@@ -74,9 +130,21 @@ export default function BusinessFinder() {
         <div className={showHero ? 'mx-auto w-full max-w-3xl' : 'w-full'}>
           <SearchBar query={query} limit={limit} onQueryChange={setQuery} onLimitChange={setLimit} busy={busy} onSearch={search} />
 
-          {error && <p role="alert" className="mt-3 text-sm text-danger">{error}</p>}
-          {expired && !error && (
-            <p className="mt-3 text-sm text-muted">This search has expired — results are kept for one hour. Run it again to get fresh results.</p>
+          {error ? (
+            <p role="alert" className="mt-3 text-sm text-danger">{error}</p>
+          ) : account.ready && (
+            <p className="mt-3 text-xs text-muted sm:text-sm">
+              {account.user ? (
+                left !== null && q ? (
+                  <><span className="text-text font-medium tabular-nums">{left}</span> of {q.limit} free results left today · resets at midnight your time ({timeUntil(q.resetsAt, now)})</>
+                ) : null
+              ) : (
+                <>
+                  Searching without an account shows a blurred preview of {PREVIEW_LIMIT} results.{' '}
+                  <Link href={authHref('/signup', returnTo)} className="text-accent-text hover:underline">Sign up free</Link> to see everything, up to 100 a day.
+                </>
+              )}
+            </p>
           )}
 
           {showHero && (
@@ -95,11 +163,39 @@ export default function BusinessFinder() {
           )}
         </div>
 
+        {showHero && (
+          <ul className="mx-auto mt-14 grid w-full max-w-4xl gap-3 sm:grid-cols-3 sm:gap-4">
+            {PERKS.map((p) => (
+              <li key={p.title} className="rounded-2xl border border-line bg-surface/60 p-4 sm:p-5">
+                <p className="text-sm font-medium">{p.title}</p>
+                <p className="mt-1 text-sm text-muted">{p.body}</p>
+              </li>
+            ))}
+          </ul>
+        )}
+
         {state && (
           <section className="mt-8 space-y-5 pb-16" aria-label="Results">
-            <StatusBar state={state} />
+            <StatusBar state={state} onStop={busy ? stop : undefined} />
 
-            {hasResults && (
+            {state.access === 'full' && state.limit < state.requested && (
+              <p className="text-sm text-muted">
+                You had {state.limit} free {state.limit === 1 ? 'result' : 'results'} left today, so this search is capped at {state.limit}.
+              </p>
+            )}
+
+            {hasResults && locked && (
+              <LockedResults
+                found={state.places.length}
+                withEmail={state.places.filter((p) => p.emails.length).length}
+                searching={busy}
+                returnTo={returnTo}
+              >
+                <ResultsTable places={state.places} offset={0} />
+              </LockedResults>
+            )}
+
+            {hasResults && !locked && (
               <>
                 <Toolbar
                   view={view}
@@ -118,10 +214,10 @@ export default function BusinessFinder() {
               </>
             )}
 
-            {state.status === 'done' && !hasResults && (
+            {ended && !hasResults && (
               <div className="rounded-2xl border border-line py-16 text-center">
                 <p className="font-medium">No businesses found</p>
-                <p className="mt-1 text-sm text-muted">Try a broader search, or include a city — e.g. &ldquo;Plumbers in Denver&rdquo;.</p>
+                <p className="mt-1 text-sm text-muted">Try a broader search, or include a city, e.g. &ldquo;Plumbers in Denver&rdquo;.</p>
               </div>
             )}
           </section>

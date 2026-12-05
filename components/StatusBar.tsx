@@ -1,16 +1,15 @@
 'use client';
 
-import { useEffect, useState } from 'react';
-import type { JobState } from '@/lib/types';
+import type { SearchState } from '@/lib/types';
 
 type StepState = 'done' | 'active' | 'waiting';
 type Step = { title: string; detail: string; state: StepState };
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : word.endsWith('s') ? 'es' : 's'}`;
 
-function steps(s: JobState): Step[] {
+function steps(s: SearchState): Step[] {
   const n = s.places.length;
-  const phaseIndex = s.status === 'queued' ? -1 : s.phase === 'listing' ? 0 : s.phase === 'details' ? 1 : 2;
+  const phaseIndex = s.status === 'starting' ? -1 : s.phase === 'listing' ? 0 : s.phase === 'details' ? 1 : 2;
   const state = (i: number): StepState => (i < phaseIndex ? 'done' : i === phaseIndex ? 'active' : 'waiting');
   return [
     { title: 'Finding businesses', detail: phaseIndex <= 0 ? (s.listed ? `${s.listed} so far` : 'Looking…') : `${s.listed} found`, state: state(0) },
@@ -19,7 +18,7 @@ function steps(s: JobState): Step[] {
   ];
 }
 
-function progressOf(s: JobState): number {
+function progressOf(s: SearchState): number {
   const n = s.places.length;
   if (s.phase === 'listing') return 0.05 + 0.2 * (s.listed / s.limit);
   if (s.phase === 'details') return 0.25 + 0.5 * (n / Math.max(1, s.listed));
@@ -47,22 +46,9 @@ function StepIcon({ state }: { state: StepState }) {
   return <span className="size-6 shrink-0 rounded-full border-2 border-line" aria-hidden />;
 }
 
-function Progress({ state }: { state: JobState }) {
-  // Re-render every few seconds while queued so the "no worker" hint can appear.
-  const [now, setNow] = useState(() => Date.now());
-  const queued = state.status === 'queued';
-  useEffect(() => {
-    if (!queued) return;
-    const t = setInterval(() => setNow(Date.now()), 5000);
-    return () => clearInterval(t);
-  }, [queued]);
-
-  const stalled = queued && now - state.createdAt > 15_000;
-  const heading = queued
-    ? state.position && state.position > 1
-      ? `You're in line — position ${state.position}`
-      : stalled ? 'Waiting for a free search slot…' : 'Starting your search…'
-    : 'Searching';
+function Progress({ state, onStop }: { state: SearchState; onStop?: () => void }) {
+  const queued = state.status === 'starting';
+  const heading = queued ? 'Starting your search…' : 'Searching';
   const p = progressOf(state);
 
   return (
@@ -72,13 +58,24 @@ function Progress({ state }: { state: JobState }) {
           <span className="font-medium">{heading}</span>
           {!queued && <span className="text-muted"> for “<span className="text-text">{state.query}</span>”</span>}
         </p>
-        {!queued && (
-          <p className="text-sm tabular-nums text-muted">
-            <span className="text-text font-medium">{state.places.length}</span> / {state.limit} businesses
-          </p>
-        )}
+        <div className="flex items-center gap-3">
+          {!queued && (
+            <p className="text-sm tabular-nums text-muted">
+              <span className="text-text font-medium">{state.places.length}</span> / {state.limit} businesses
+            </p>
+          )}
+          {onStop && (
+            <button
+              type="button"
+              onClick={onStop}
+              className="rounded-lg border border-line px-2.5 py-1 text-xs font-medium text-muted transition hover:border-line-strong hover:text-text cursor-pointer"
+            >
+              Stop
+            </button>
+          )}
+        </div>
       </div>
-      {stalled && <p className="mt-1 text-xs text-muted">If this never starts, the search worker isn’t running.</p>}
+      {queued && <p className="mt-1 text-xs text-muted">The first search after a quiet spell can take a few extra seconds to start.</p>}
 
       <div className="mt-4 h-1 w-full overflow-hidden rounded-full bg-surface-2" role="progressbar" aria-label="Search progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={queued ? undefined : Math.round(p * 100)}>
         {queued ? (
@@ -105,28 +102,36 @@ function Progress({ state }: { state: JobState }) {
   );
 }
 
-function Summary({ state }: { state: JobState }) {
+function Summary({ state }: { state: SearchState }) {
   const n = state.places.length;
   const withEmail = state.places.filter((p) => p.emails.length).length;
+  const note = state.status === 'stopped'
+    ? 'You stopped this search. Showing what was found so far.'
+    : state.partial
+      ? `Stopped at ${n} of ${state.limit} to stay within the time limit. Try a smaller number for complete results.`
+      : null;
   return (
-    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm" aria-live="polite">
-      <span className="grid size-5 place-items-center rounded-full bg-accent text-accent-ink" aria-hidden>
+    <div aria-live="polite">
+    <div className="flex items-start gap-3 text-sm">
+      <span className="mt-px grid size-5 shrink-0 place-items-center rounded-full bg-accent text-accent-ink" aria-hidden>
         <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="4"><path d="M5 12.5 10 17 19 7" /></svg>
       </span>
       {n === 0 ? (
-        <span>Search complete</span>
+        <span>{state.status === 'stopped' ? 'Search stopped' : 'Search complete'}</span>
       ) : (
-        <span>
+        <span className="min-w-0">
           <span className="font-medium">{plural(n, 'business')}</span>
           <span className="text-muted"> · {withEmail} with email · for “{state.query}”</span>
         </span>
       )}
     </div>
+    {note && <p className="mt-1.5 pl-8 text-xs text-muted">{note}</p>}
+    </div>
   );
 }
 
-export default function StatusBar({ state }: { state: JobState }) {
-  if (state.status === 'done') return <Summary state={state} />;
+export default function StatusBar({ state, onStop }: { state: SearchState; onStop?: () => void }) {
+  if (state.status === 'done' || state.status === 'stopped') return <Summary state={state} />;
   if (state.status === 'failed') {
     const n = state.places.length;
     return (
@@ -141,5 +146,5 @@ export default function StatusBar({ state }: { state: JobState }) {
       </div>
     );
   }
-  return <Progress state={state} />;
+  return <Progress state={state} onStop={onStop} />;
 }

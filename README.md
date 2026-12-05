@@ -1,78 +1,108 @@
 # BusinessFinder
 
-Find real businesses ("Dental clinics in Austin, TX"), get up to 100 results with
-**name, email, website, phone, address and rating**, page through them and export a CSV.
-Nothing is stored: results live in Redis for one hour and then disappear.
+Find real businesses ("Dental clinics in Austin, TX") and get up to 100 results with
+**name, email, website, phone, address and rating**. You can page through them, filter them and export a CSV.
 
-Everything is free and self-hosted: no paid APIs, proxies or hosting plans.
+- **Anyone can search.** Signed-out visitors see a blurred preview of 10 results. The real names, emails
+  and phones are replaced on the server, so the blur can't be bypassed from the browser.
+- **Free accounts get 100 results a day.** Sign up with email and password (with email confirmation) or with Google.
+  The allowance resets at midnight in each user's own timezone.
+- **Nothing is stored except accounts and daily counts.** Results stream to the browser and disappear when the tab closes.
 
 ```
-Browser ──POST /api/search──▶ Next.js (web) ──queue──▶ Redis ◀── Worker(s): Playwright → Google Maps
-   ▲                              │                                         └─ fetch → company websites (emails)
-   └──── live updates (SSE) ◀─────┘
+Browser ──POST /api/search──▶ one Vercel function (up to 300 s)
+   ▲                              ├─ Supabase: who is this? reserve today's results
+   │                              ├─ headless Chromium → Google Maps (places + details)
+   └── live results (NDJSON) ◀────┘─ fetch → each company website (emails)
 ```
 
-- **web**: the search page plus a small API. It puts searches on a queue and streams progress to the browser.
-- **worker**: opens Google Maps in a headless Chromium browser, collects the places, then visits each
-  company's website (homepage + contact/about pages) to find email addresses.
-- **redis**: the job queue and a 1-hour home for results. The same search within the hour returns instantly.
+## 1. Set up Supabase (free plan is fine)
 
-## Run it (Docker, recommended)
+1. Create a project at [supabase.com](https://supabase.com).
+2. **Database:** open **SQL Editor → New query**, paste all of [`supabase/schema.sql`](supabase/schema.sql), and click **Run**.
+   This creates the `profiles` and `daily_usage` tables and the allowance functions. It is safe to run again.
+3. **URLs:** under **Authentication → URL Configuration**:
+   - **Site URL**: your live address, e.g. `https://businessfinder.vercel.app`
+   - **Redirect URLs**: add `https://businessfinder.vercel.app/**` and `http://localhost:3000/**`
+     (and your custom domain, if you add one later)
+4. **Email sign-up:** under **Authentication → Sign In / Providers → Email**, keep **Confirm email** on.
+5. **Google sign-in:**
+   1. In [Google Cloud Console](https://console.cloud.google.com/apis/credentials), create an
+      **OAuth client ID** of type **Web application**.
+   2. Under **Authorized redirect URIs**, add the callback URL shown in Supabase under
+      **Authentication → Sign In / Providers → Google**. It looks like `https://<project-ref>.supabase.co/auth/v1/callback`.
+   3. Paste the Client ID and Client secret into that Supabase Google page and enable it.
+6. **Email links that work on any device (recommended):** Supabase's default links only work in the same
+   browser the person signed up in. Under **Authentication → Emails**, change two templates:
+   - **Confirm signup**: set the link to `{{ .RedirectTo }}&token_hash={{ .TokenHash }}&type=email`
+   - **Reset password**: set the link to `{{ .RedirectTo }}&token_hash={{ .TokenHash }}&type=recovery`
 
-You need Docker Desktop (Windows/macOS) or Docker Engine (Linux).
+   For example: `<a href="{{ .RedirectTo }}&token_hash={{ .TokenHash }}&type=email">Confirm your email</a>`.
+   This relies on the redirect URLs from step 3.
+7. **Sending email:** Supabase's built-in sender only allows a few emails per hour and is meant for testing.
+   For real users, connect your own SMTP under **Authentication → Emails → SMTP Settings**. Brevo and Resend both have free tiers.
 
-```bash
-cd leadfinder
-docker compose up --build -d
-```
+## 2. Deploy to Vercel
 
-Open http://localhost:3000. To stop it: `docker compose down`.
+1. Push the `leadfinder/` folder to a GitHub repository.
+2. In Vercel, choose **Add New → Project** and import the repository.
+   If `leadfinder/` is a subfolder of the repo, set **Root Directory** to `leadfinder`.
+3. Add the environment variables below, then deploy.
 
-## Run it for development
+| Variable | Where to find it |
+|---|---|
+| `NEXT_PUBLIC_SUPABASE_URL` | Supabase → Project Settings → API |
+| `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | The publishable key (`sb_publishable_…`). The legacy `anon` key also works, under the name `NEXT_PUBLIC_SUPABASE_ANON_KEY`. |
+| `SUPABASE_SECRET_KEY` | The secret key (`sb_secret_…`). The legacy `service_role` key also works, under the name `SUPABASE_SERVICE_ROLE_KEY`. **Server only, never share it.** |
+
+The search function is configured for 300 seconds (`maxDuration` in `app/api/search/route.ts`). That is the
+Hobby maximum, and Fluid compute must be on (it is by default for new projects).
+
+Without the Supabase variables the site still works, but in preview-only mode with no accounts.
+
+## Run it locally
 
 ```bash
 cd leadfinder
 npm install
-npx playwright install chromium
-cp .env.example .env.local                                # REDIS_URL=redis://localhost:6379
-docker run -d --name leadfinder-redis -p 6379:6379 redis:7-alpine
-npm run dev                                               # terminal 1 → http://localhost:3000
-npm run worker                                            # terminal 2 (add HEADLESS=false to watch the browser)
+npx playwright-core install chromium   # local browser; Vercel uses @sparticuz/chromium instead
+cp .env.example .env.local             # then fill in the Supabase values
+npm run dev                            # http://localhost:3000
 ```
 
-Tests: `npm test`. To include the live Google Maps test: `LIVE=1 npm test` (bash) or
-`$env:LIVE=1; npm test` (PowerShell).
+Set `HEADLESS=false` to watch the browser work.
 
-## Deploy for free (Oracle Cloud Always Free)
+Tests: `npm test`. These include the database schema, which runs on an in-process Postgres.
+To include the live Google Maps test, use `LIVE=1 npm test` (bash) or `$env:LIVE=1; npm test` (PowerShell).
 
-Oracle's Always Free tier includes an ARM VM (up to 4 cores and 24 GB RAM) at no cost.
+## Optional settings
 
-1. Create an **Ampere A1** instance running Ubuntu 24.04. Open ports 80 and 443 in the VCN security list.
-2. SSH in and install Docker: `curl -fsSL https://get.docker.com | sh`.
-3. Copy the `leadfinder/` folder over (git clone or `scp`), then run `docker compose up --build -d`.
-4. Put [Caddy](https://caddyserver.com) in front (free, and it handles HTTPS automatically):
-   `caddy reverse-proxy --from yourdomain.com --to localhost:3000`.
-   This step is required: the app only listens on `127.0.0.1`, and the per-visitor rate limit trusts
-   the visitor IP that the proxy adds.
-
-Vercel and similar serverless hosts **won't work**: the worker needs a real browser running for minutes.
-
-## Scaling
-
-| Setting | Where | Default |
+| Variable | Default | What it does |
 |---|---|---|
-| Searches one worker runs at once | `WORKER_CONCURRENCY` in `docker-compose.yml` | 2 |
-| Number of workers | `docker compose up -d --scale worker=3` | 1 |
-| New searches per visitor | `RATE_LIMIT` / `RATE_WINDOW_SECONDS` in `lib/jobs.ts` | 5 per 10 min |
+| `DAILY_RESULT_LIMIT` | `100` | Results a signed-in user may get per day. |
+| `SEARCH_BUDGET_MS` | `270000` | A search wraps up with what it has after this long. Keep it about 30 s under `maxDuration`. |
+| `SEARCH_CONCURRENCY` | `2` | Searches one function instance runs at once. Extra visitors are retried automatically for a few seconds. |
+| `SEARCH_RATE_LIMIT` | `5` | Signed-out previews per visitor (IP) per 10 minutes. Signed-in users may start 20 searches per 10 minutes. |
 
-Extra searches wait in the queue, and the page shows the visitor their position. Each worker needs roughly
-1 GB of RAM at concurrency 2.
+## How the daily allowance works
+
+- Results are what count, not searches. A 25-result search uses 25 of the 100.
+- When a search starts, the server reserves the results it asked for. When the search ends, anything not
+  delivered is given back: a stopped search, fewer businesses found, or an error.
+- If fewer results are left than asked for, the search is capped at what's left and the page says so.
+- "Today" means the calendar day in the user's timezone. The timezone is taken from the browser at sign-up,
+  or on the first search for Google sign-ups. It is then fixed, so it can't be switched to get extra resets.
+  To change one, edit `profiles.timezone` in Supabase's Table Editor.
 
 ## Good to know
 
-- **Google may rate-limit.** If Maps shows a CAPTCHA, the worker stops, keeps the results it already has,
-  tells the user to try again in a few minutes, and pauses new searches for 10 minutes. Heavy use from one
-  server IP makes this more likely. Scraping Google is against its terms of service, so use this responsibly.
-- **Not every business publishes an email.** In testing, about 6 in 10 clinics had one on their website.
-  Rows without one still show the phone and website.
-- A search's link (`?job=…`) can be refreshed or shared for one hour.
+- **Timing.** About 20 s for 10 results and 2–3 minutes for 100. If a search would run past the time
+  limit, it stops early, keeps everything found and says so. Visitors can also press **Stop** at any time.
+- **Google may block Vercel's servers.** If Google Maps shows a CAPTCHA, the search ends with the results it
+  already has, and that server instance pauses new searches for 5 minutes. Vercel's IP addresses are shared
+  and datacenter-based, so this is more likely there than from a home connection. Scraping Google is against
+  its terms of service, so use this responsibly.
+- **Rate limits apply per instance.** The per-visitor rate limit and concurrency cap live in memory and are
+  best-effort. The daily allowance is exact, because it lives in the database.
+- **The Vercel Hobby plan is for personal, non-commercial use.** Commercial use needs Vercel Pro.
+- **Not every business publishes an email.** In testing, about 6 in 10 had one on their website.
