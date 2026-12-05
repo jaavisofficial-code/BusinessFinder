@@ -136,7 +136,7 @@ export default function BusinessFinder() {
     <div className="mx-auto flex w-full max-w-6xl flex-1 flex-col px-4 sm:px-6">
 
       {welcome && (
-        <div role="status" className="mt-4 flex items-center justify-between gap-3 rounded-2xl border border-accent/40 bg-accent/10 px-4 py-3 text-sm">
+        <div role="status" className="mt-2 flex items-center justify-between gap-3 rounded-2xl border border-accent/40 bg-accent/10 px-4 py-3 text-sm">
           <span>Your email is confirmed. Welcome to BusinessFinder: you have {q?.limit ?? 100} free results to use today.</span>
           <button type="button" onClick={() => { setWelcomeDismissed(true); clearUrlParams('welcome'); }} className="shrink-0 text-muted hover:text-text cursor-pointer" aria-label="Dismiss">✕</button>
         </div>
