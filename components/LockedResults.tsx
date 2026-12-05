@@ -1,14 +1,13 @@
 'use client';
 
-import Link from 'next/link';
 import type { ReactNode } from 'react';
-import { authHref } from './AccountArea';
+import type { AuthView } from './auth/AuthModal';
 
 type Props = {
   found: number;
   withEmail: number;
   searching: boolean;
-  returnTo: string;
+  onOpen: (v: AuthView) => void;
   children: ReactNode;
 };
 
@@ -16,7 +15,7 @@ type Props = {
  * Signed-out preview. The rows underneath hold placeholder text from the server (the real
  * names, emails and phones are never sent), blurred so the page still shows what you'd get.
  */
-export default function LockedResults({ found, withEmail, searching, returnTo, children }: Props) {
+export default function LockedResults({ found, withEmail, searching, onOpen, children }: Props) {
   const headline = searching
     ? `${found} ${found === 1 ? 'business' : 'businesses'} found so far`
     : `${found} ${found === 1 ? 'business' : 'businesses'} found`;
@@ -43,14 +42,14 @@ export default function LockedResults({ found, withEmail, searching, returnTo, c
             {' '}A free account shows every name, email, website and phone number, with up to 100 results a day.
           </p>
           <div className="mt-5 flex flex-col gap-2 sm:flex-row sm:justify-center">
-            <Link href={authHref('/signup', returnTo)} className="inline-flex h-11 items-center justify-center rounded-xl bg-accent px-6 text-sm font-semibold text-accent-ink transition hover:brightness-110">
+            <button type="button" onClick={() => onOpen('signup')} className="inline-flex h-11 items-center justify-center rounded-xl bg-accent px-6 text-sm font-semibold text-accent-ink transition hover:brightness-110 cursor-pointer">
               Sign up free
-            </Link>
-            <Link href={authHref('/login', returnTo)} className="inline-flex h-11 items-center justify-center rounded-xl border border-line px-6 text-sm font-medium text-text transition hover:border-line-strong">
+            </button>
+            <button type="button" onClick={() => onOpen('login')} className="inline-flex h-11 items-center justify-center rounded-xl border border-line px-6 text-sm font-medium text-text transition hover:border-line-strong cursor-pointer">
               Log in
-            </Link>
+            </button>
           </div>
-          <p className="mt-3 text-xs text-muted">No credit card needed. Your search runs again right after you log in.</p>
+          <p className="mt-3 text-xs text-muted">No credit card needed. Your results unlock right after you log in.</p>
         </div>
       </div>
     </div>

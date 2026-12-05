@@ -1,12 +1,10 @@
 'use client';
 
-import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
 import { displayName, timeUntil, type Account } from '@/hooks/useAccount';
 import { useNow } from '@/hooks/useNow';
 
-const authHref = (path: '/login' | '/signup', returnTo?: string) =>
-  returnTo && returnTo !== '/' ? `${path}?next=${encodeURIComponent(returnTo)}` : path;
+import type { AuthView } from './auth/AuthModal';
 
 function UserMenu({ account }: { account: Account }) {
   const [open, setOpen] = useState(false);
@@ -78,31 +76,31 @@ function UserMenu({ account }: { account: Account }) {
   );
 }
 
-/** Log in + Sign up buttons for the navbar. */
-export function AuthLinks({ returnTo }: { returnTo?: string }) {
+/** Log in + Sign up buttons for the navbar; they open the sign-in popup. */
+export function AuthLinks({ onOpen }: { onOpen: (v: AuthView) => void }) {
   return (
     <nav className="flex shrink-0 items-center gap-1.5 sm:gap-2" aria-label="Account">
-      <Link
-        href={authHref('/login', returnTo)}
-        className="inline-flex h-9 items-center rounded-xl border border-white/10 bg-white/5 px-3 sm:px-4 text-sm font-medium text-text transition hover:bg-white/10 hover:border-white/20"
+      <button
+        type="button"
+        onClick={() => onOpen('login')}
+        className="inline-flex h-9 items-center rounded-xl border border-white/10 bg-white/5 px-3 sm:px-4 text-sm font-medium text-text transition hover:bg-white/10 hover:border-white/20 cursor-pointer"
       >
         Log in
-      </Link>
-      <Link
-        href={authHref('/signup', returnTo)}
-        className="inline-flex h-9 items-center rounded-xl bg-accent px-3 sm:px-4 text-sm font-semibold text-accent-ink shadow-[0_6px_20px_-6px_rgb(42_94_216/0.8)] transition hover:brightness-110"
+      </button>
+      <button
+        type="button"
+        onClick={() => onOpen('signup')}
+        className="inline-flex h-9 items-center rounded-xl bg-accent px-3 sm:px-4 text-sm font-semibold text-accent-ink shadow-[0_6px_20px_-6px_rgb(42_94_216/0.8)] transition hover:brightness-110 cursor-pointer"
       >
         Sign up<span className="hidden min-[400px]:inline">&nbsp;free</span>
-      </Link>
+      </button>
     </nav>
   );
 }
 
 /** Right side of the navbar: Log in / Sign up, or the signed-in user's menu. */
-export default function AccountArea({ account, returnTo }: { account: Account; returnTo?: string }) {
+export default function AccountArea({ account, onOpen }: { account: Account; onOpen: (v: AuthView) => void }) {
   if (!account.ready) return <div className="h-9 w-36 rounded-xl bg-white/5 animate-pulse motion-reduce:animate-none" aria-hidden />;
   if (account.user) return <UserMenu account={account} />;
-  return <AuthLinks returnTo={returnTo} />;
+  return <AuthLinks onOpen={onOpen} />;
 }
-
-export { authHref };

@@ -13,7 +13,7 @@ export async function GET(req: NextRequest) {
   const url = req.nextUrl;
   const p = url.searchParams;
   const type = p.get('type') as EmailOtpType | null;
-  const next = safeNext(p.get('next'), type === 'recovery' ? '/reset-password' : '/');
+  const next = safeNext(p.get('next'), type === 'recovery' ? '/?auth=reset' : '/');
   const supabase = await createSupabaseServer();
 
   let ok = false;
@@ -32,8 +32,9 @@ export async function GET(req: NextRequest) {
     if (p.get('welcome') === '1') to.searchParams.set('welcome', '1');
     return NextResponse.redirect(to);
   }
-  const failed = new URL('/login', url.origin);
+  // Back to where they were (e.g. their search), with the login popup open and an explanation.
+  const failed = new URL(next.includes('auth=reset') ? '/' : next, url.origin);
+  failed.searchParams.set('auth', 'login');
   failed.searchParams.set('error', p.get('error_description') ? 'provider' : 'link');
-  if (next !== '/' && next !== '/reset-password') failed.searchParams.set('next', next);
   return NextResponse.redirect(failed);
 }

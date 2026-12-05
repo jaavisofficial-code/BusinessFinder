@@ -1,14 +1,14 @@
 'use client';
 
-import Link from 'next/link';
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { toCsv } from '@/lib/csv';
-import { LIMIT_OPTIONS, PREVIEW_LIMIT } from '@/lib/types';
+import { LIMIT_OPTIONS } from '@/lib/types';
 import { applyView, paginate, PAGE_SIZE, type ViewOptions } from '@/lib/view';
 import { timeUntil, useAccount } from '@/hooks/useAccount';
 import { useNow } from '@/hooks/useNow';
 import { useSearch } from '@/hooks/useSearch';
-import AccountArea, { authHref } from './AccountArea';
+import AccountArea from './AccountArea';
+import AuthModal, { type AuthView } from './auth/AuthModal';
 import LockedResults from './LockedResults';
 import Pagination from './Pagination';
 import ResultsTable from './ResultsTable';
@@ -56,11 +56,28 @@ export default function BusinessFinder() {
   const [view, setView] = useState<ViewOptions>({ text: '', onlyEmail: false, onlyWebsite: false });
   const [page, setPage] = useState(1);
   const [welcomeDismissed, setWelcomeDismissed] = useState(false);
+  const [authView, setAuthView] = useState<AuthView | null>(null);
+  const [authError, setAuthError] = useState<string | null>(null);
   const now = useNow(60_000);
 
   const locationSearch = useLocationSearch();
   const params = useMemo(() => new URLSearchParams(locationSearch), [locationSearch]);
   const welcome = params.get('welcome') === '1' && !welcomeDismissed;
+
+  // ?auth=login|signup|reset opens the popup (email links, failed Google sign-in, old /login links).
+  const authParam = params.get('auth');
+  const [handledAuthParam, setHandledAuthParam] = useState<string | null>(null);
+  if (authParam && authParam !== handledAuthParam && ['login', 'signup', 'forgot', 'reset'].includes(authParam)) {
+    setHandledAuthParam(authParam);
+    setAuthView(authParam as AuthView);
+    const err = params.get('error');
+    setAuthError(err === 'provider' ? 'Google sign-in was cancelled or didn’t complete. Please try again.' : err ? 'That link is invalid or has expired. Please log in, or request a new link.' : null);
+  }
+  const openAuth = (v: AuthView | null) => {
+    setAuthView(v);
+    setAuthError(null);
+    if (v === null && authParam) clearUrlParams('auth', 'error');
+  };
 
   const search = (q: string, n: number) => {
     setQuery(q);
@@ -84,6 +101,18 @@ export default function BusinessFinder() {
     if (account.user) searchRef.current(q, (LIMIT_OPTIONS as readonly number[]).includes(n) ? n : 25);
   }, [account.ready, account.user, params]);
 
+  // Signed in while looking at a blurred preview: run the same search again with full results.
+  const previewToUnlock = state?.access === 'preview' && !busy ? { q: state.query, n: state.requested } : null;
+  const unlockRef = useRef(previewToUnlock);
+  useEffect(() => { unlockRef.current = previewToUnlock; });
+  const userId = account.user?.id ?? null;
+  const lastUser = useRef<string | null>(null);
+  useEffect(() => {
+    const was = lastUser.current;
+    lastUser.current = userId;
+    if (!was && userId && unlockRef.current) searchRef.current(unlockRef.current.q, unlockRef.current.n);
+  }, [userId]);
+
   // A finished search changes what's left today.
   const { refreshQuota } = account;
   const finished = !!state && state.access === 'full' && !busy;
@@ -101,11 +130,13 @@ export default function BusinessFinder() {
   const left = q ? Math.max(0, q.limit - q.used) : null;
 
   return (
+    <>
+      <SiteHeader onHome={() => { reset(); setQuery(''); }} right={<AccountArea account={account} onOpen={openAuth} />} />
+      <AuthModal view={authView} onView={openAuth} account={account} returnTo={returnTo} initialError={authError} />
     <div className="mx-auto flex w-full max-w-6xl flex-1 flex-col px-4 sm:px-6">
-      <SiteHeader onHome={() => { reset(); setQuery(''); }} right={<AccountArea account={account} returnTo={returnTo} />} />
 
       {welcome && (
-        <div role="status" className="mt-2 flex items-center justify-between gap-3 rounded-2xl border border-accent/40 bg-accent/10 px-4 py-3 text-sm">
+        <div role="status" className="mt-4 flex items-center justify-between gap-3 rounded-2xl border border-accent/40 bg-accent/10 px-4 py-3 text-sm">
           <span>Your email is confirmed. Welcome to BusinessFinder: you have {q?.limit ?? 100} free results to use today.</span>
           <button type="button" onClick={() => { setWelcomeDismissed(true); clearUrlParams('welcome'); }} className="shrink-0 text-muted hover:text-text cursor-pointer" aria-label="Dismiss">✕</button>
         </div>
@@ -132,18 +163,9 @@ export default function BusinessFinder() {
 
           {error ? (
             <p role="alert" className="mt-3 text-sm text-danger">{error}</p>
-          ) : account.ready && (
+          ) : account.user && left !== null && q && (
             <p className="mt-3 text-xs text-muted sm:text-sm">
-              {account.user ? (
-                left !== null && q ? (
-                  <><span className="text-text font-medium tabular-nums">{left}</span> of {q.limit} free results left today · resets at midnight your time ({timeUntil(q.resetsAt, now)})</>
-                ) : null
-              ) : (
-                <>
-                  Searching without an account shows a blurred preview of {PREVIEW_LIMIT} results.{' '}
-                  <Link href={authHref('/signup', returnTo)} className="text-accent-text hover:underline">Sign up free</Link> to see everything, up to 100 a day.
-                </>
-              )}
+              <span className="text-text font-medium tabular-nums">{left}</span> of {q.limit} free results left today · resets at midnight your time ({timeUntil(q.resetsAt, now)})
             </p>
           )}
 
@@ -189,7 +211,7 @@ export default function BusinessFinder() {
                 found={state.places.length}
                 withEmail={state.places.filter((p) => p.emails.length).length}
                 searching={busy}
-                returnTo={returnTo}
+                onOpen={openAuth}
               >
                 <ResultsTable places={state.places} offset={0} />
               </LockedResults>
@@ -224,5 +246,6 @@ export default function BusinessFinder() {
         )}
       </main>
     </div>
+    </>
   );
 }

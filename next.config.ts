@@ -5,14 +5,23 @@ const nextConfig: NextConfig = {
   outputFileTracingRoot: import.meta.dirname,
   // Browser automation packages must stay plain Node modules, not bundled.
   serverExternalPackages: ["@sparticuz/chromium", "playwright-core"],
-  // The serverless Chromium binary (brotli files) is loaded at runtime, so the tracer can't see it.
+  // Files these packages load at runtime, which the tracer can't see: the serverless Chromium binary
+  // (brotli files), and playwright-core's browsers.json and other data files. Without them the
+  // search function crashes with a 500 on Vercel even though `next start` works locally.
   outputFileTracingIncludes: {
-    "/api/search": ["./node_modules/@sparticuz/chromium/bin/**"],
+    "/api/search": ["./node_modules/@sparticuz/chromium/bin/**", "./node_modules/playwright-core/**"],
   },
   // Local Chromium builds are big and never used on Vercel.
   outputFileTracingExcludes: {
     "/api/search": ["./node_modules/playwright-core/.local-browsers/**"],
   },
+  // Sign-in lives in a popup on the home page; old page links open it instead.
+  redirects: async () =>
+    (["login", "signup", "forgot-password", "reset-password"] as const).map((page) => ({
+      source: `/${page}`,
+      destination: `/?auth=${{ login: "login", signup: "signup", "forgot-password": "forgot", "reset-password": "reset" }[page]}`,
+      permanent: false,
+    })),
   cacheComponents: true,
   partialPrefetching: true,
   turbopack: {
