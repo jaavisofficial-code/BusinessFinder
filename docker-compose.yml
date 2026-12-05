@@ -1,0 +1,34 @@
+# Everything LeadFinder needs, all free and self-hosted:
+#   docker compose up --build -d             → http://localhost:3000
+#   docker compose up -d --scale worker=3    → more searches at the same time
+services:
+  redis:
+    image: redis:7-alpine
+    # Jobs expire after 1 hour; nothing is written to disk.
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "256mb", "--maxmemory-policy", "volatile-ttl"]
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      retries: 10
+
+  web:
+    build: { context: ., dockerfile: Dockerfile.web }
+    # Only reachable from this machine: in production, Caddy (or another reverse proxy) sits in front,
+    # and its x-forwarded-for entry is what the rate limit trusts.
+    ports: ["127.0.0.1:3000:3000"]
+    environment:
+      REDIS_URL: redis://redis:6379
+    depends_on:
+      redis: { condition: service_healthy }
+    restart: unless-stopped
+
+  worker:
+    build: { context: ., dockerfile: Dockerfile.worker }
+    environment:
+      REDIS_URL: redis://redis:6379
+      WORKER_CONCURRENCY: "2"
+    shm_size: 1gb
+    depends_on:
+      redis: { condition: service_healthy }
+    restart: unless-stopped
