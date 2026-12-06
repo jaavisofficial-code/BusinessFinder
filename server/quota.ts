@@ -10,7 +10,7 @@ export const DAILY_LIMIT = Number(process.env.DAILY_RESULT_LIMIT) || 100;
 const SECRET_KEY = process.env.SUPABASE_SECRET_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY || '';
 
 let admin: SupabaseClient | null = null;
-function adminClient(): SupabaseClient {
+export function adminClient(): SupabaseClient {
   if (!SUPABASE_URL || !SECRET_KEY) throw new Error('SUPABASE_SECRET_KEY (or SUPABASE_SERVICE_ROLE_KEY) is not set');
   admin ??= createClient(SUPABASE_URL, SECRET_KEY, { auth: { persistSession: false, autoRefreshToken: false } });
   return admin;

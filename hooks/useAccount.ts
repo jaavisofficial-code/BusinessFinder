@@ -25,9 +25,28 @@ export type Account = {
   signOut: () => Promise<void>;
 };
 
+// Google refreshes full_name / avatar_url on every Google sign-in, so names and pictures the user
+// chose themselves live under their own keys and take priority.
 export function displayName(user: User): string {
   const m = user.user_metadata ?? {};
-  return (m.full_name || m.name || user.email?.split('@')[0] || 'Account') as string;
+  return (m.display_name || m.full_name || m.name || user.email?.split('@')[0] || 'Account') as string;
+}
+
+/** The user's picture: one they uploaded, else their Google picture, else none. */
+export function avatarUrl(user: User): string | null {
+  const m = user.user_metadata ?? {};
+  if (m.custom_avatar_url === '') return null; // removed on purpose: don't fall back to Google's
+  return (m.custom_avatar_url || m.avatar_url || m.picture || null) as string | null;
+}
+
+/** Signed in with Google only (no password yet)? */
+export function hasPassword(user: User): boolean {
+  return !!user.user_metadata?.has_password || !!user.identities?.some((i) => i.provider === 'email');
+}
+
+export function signInMethods(user: User): string[] {
+  const list = new Set((user.identities ?? []).map((i) => i.provider));
+  return [...list];
 }
 
 export function useAccount(): Account {

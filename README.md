@@ -39,7 +39,10 @@ Browser ──POST /api/search──▶ one Vercel function (up to 300 s)
 
    For example: `<a href="{{ .RedirectTo }}&token_hash={{ .TokenHash }}&type=email">Confirm your email</a>`.
    This relies on the redirect URLs from step 3.
-7. **Sending email:** Supabase's built-in sender only allows a few emails per hour and is meant for testing.
+7. **If sign-up fails with a 500 error:** open **Logs → Auth** in Supabase to see the reason.
+   "Error sending confirmation email" means the SMTP settings are wrong: check the host, port (587), username and
+   password, and that the sender address or domain is verified with your email provider.
+8. **Sending email:** Supabase's built-in sender only allows a few emails per hour and is meant for testing.
    For real users, connect your own SMTP under **Authentication → Emails → SMTP Settings**. Brevo and Resend both have free tiers.
 
 ## 2. Deploy to Vercel

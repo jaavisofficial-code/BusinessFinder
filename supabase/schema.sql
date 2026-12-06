@@ -60,6 +60,10 @@ begin
   )
   on conflict (id) do nothing;
   return new;
+exception when others then
+  -- Never block a sign-up over the profile row; reserve_results() creates it later if missing.
+  raise warning 'handle_new_user: % (%)', sqlerrm, sqlstate;
+  return new;
 end;
 $$;
 
@@ -123,3 +127,30 @@ revoke all on function public.refund_results(uuid, date, integer) from public, a
 revoke all on function public.handle_new_user() from public, anon, authenticated;
 grant execute on function public.reserve_results(uuid, integer, integer, text) to service_role;
 grant execute on function public.refund_results(uuid, date, integer) to service_role;
+
+-- ── Profile pictures ────────────────────────────────────────────────────────
+-- Public bucket: anyone can view a picture by its URL; each user can only write inside their own folder.
+insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+values ('avatars', 'avatars', true, 2097152, array['image/jpeg', 'image/png', 'image/webp'])
+on conflict (id) do update
+  set public = true, file_size_limit = excluded.file_size_limit, allowed_mime_types = excluded.allowed_mime_types;
+
+drop policy if exists "Avatars: users read their own folder" on storage.objects;
+create policy "Avatars: users read their own folder" on storage.objects
+  for select to authenticated
+  using (bucket_id = 'avatars' and (storage.foldername(name))[1] = (select auth.uid())::text);
+
+drop policy if exists "Avatars: users upload to their own folder" on storage.objects;
+create policy "Avatars: users upload to their own folder" on storage.objects
+  for insert to authenticated
+  with check (bucket_id = 'avatars' and (storage.foldername(name))[1] = (select auth.uid())::text);
+
+drop policy if exists "Avatars: users update their own files" on storage.objects;
+create policy "Avatars: users update their own files" on storage.objects
+  for update to authenticated
+  using (bucket_id = 'avatars' and (storage.foldername(name))[1] = (select auth.uid())::text);
+
+drop policy if exists "Avatars: users delete their own files" on storage.objects;
+create policy "Avatars: users delete their own files" on storage.objects
+  for delete to authenticated
+  using (bucket_id = 'avatars' and (storage.foldername(name))[1] = (select auth.uid())::text);

@@ -140,5 +140,11 @@ export function authErrorMessage(err: { code?: string; message?: string; status?
     case 'signup_disabled': return 'New sign-ups are paused right now. Please try again later.';
   }
   if (err?.status === 429) return 'Too many attempts. Please wait a minute and try again.';
+  const msg = err?.message?.toLowerCase() ?? '';
+  // Supabase reports email-sending (SMTP) problems as a 500 with this wording.
+  if (msg.includes('sending') && msg.includes('email')) {
+    return 'We couldn’t send the confirmation email right now. Please try again in a few minutes.';
+  }
+  if (msg.includes('database error')) return 'We couldn’t create your account right now. Please try again in a few minutes.';
   return 'Something went wrong. Please try again.';
 }

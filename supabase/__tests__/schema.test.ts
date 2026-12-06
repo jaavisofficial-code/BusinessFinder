@@ -12,6 +12,11 @@ const SUPABASE_STUB = `
   -- Supabase grants everything in public to these roles by default; the schema must revoke what it doesn't want.
   alter default privileges in schema public grant all on tables to anon, authenticated, service_role;
   alter default privileges in schema public grant execute on functions to anon, authenticated, service_role;
+  create schema storage;
+  create table storage.buckets (id text primary key, name text, public boolean, file_size_limit bigint, allowed_mime_types text[]);
+  create table storage.objects (id serial primary key, bucket_id text, name text);
+  alter table storage.objects enable row level security;
+  create function storage.foldername(name text) returns text[] language sql as $$ select (string_to_array(name, '/'))[1:array_length(string_to_array(name, '/'), 1) - 1] $$;
   create function auth.uid() returns uuid language sql as $$ select null::uuid $$;
 `;
 const U1 = '00000000-0000-0000-0000-000000000001';
@@ -39,6 +44,24 @@ describe('schema.sql', () => {
       { id: U1, full_name: 'Ada', timezone: 'Europe/London' },
       { id: U2, full_name: 'Bo', timezone: null },
     ]);
+  });
+
+  it('never blocks a sign-up, even if creating the profile fails', async () => {
+    const U9 = '00000000-0000-0000-0000-000000000009';
+    await db.exec("alter table public.profiles add constraint test_no_boom check (full_name is distinct from 'boom')");
+    try {
+      await db.query(`insert into auth.users (id, raw_user_meta_data) values ($1, '{"full_name":"boom"}')`, [U9]);
+      expect((await db.query('select 1 from auth.users where id = $1', [U9])).rows).toHaveLength(1);
+      expect((await db.query('select 1 from public.profiles where id = $1', [U9])).rows).toHaveLength(0);
+    } finally {
+      await db.exec('alter table public.profiles drop constraint test_no_boom');
+    }
+  });
+
+  it('creates a public avatars bucket', async () => {
+    const { rows } = await db.query<{ public: boolean; file_size_limit: number }>("select public, file_size_limit from storage.buckets where id = 'avatars'");
+    expect(rows[0]).toMatchObject({ public: true });
+    expect(Number(rows[0].file_size_limit)).toBe(2097152);
   });
 
   it('grants up to the daily limit and never more', async () => {

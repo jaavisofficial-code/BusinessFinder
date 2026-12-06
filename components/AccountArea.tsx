@@ -1,6 +1,8 @@
 'use client';
 
+import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
+import Avatar from './Avatar';
 import { displayName, timeUntil, type Account } from '@/hooks/useAccount';
 import { useNow } from '@/hooks/useNow';
 
@@ -39,15 +41,18 @@ function UserMenu({ account }: { account: Account }) {
           aria-haspopup="menu"
           aria-expanded={open}
           aria-label={`Account menu for ${name}`}
-          className="grid size-9 place-items-center rounded-full bg-accent text-sm font-semibold text-accent-ink ring-2 ring-transparent transition hover:ring-accent/40 cursor-pointer"
+          className="rounded-full ring-2 ring-transparent transition hover:ring-accent/40 cursor-pointer"
         >
-          {name.slice(0, 1).toUpperCase()}
+          <Avatar user={user} size={36} />
         </button>
         {open && (
           <div role="menu" className="absolute right-0 z-30 mt-2 w-[min(18rem,calc(100vw-2rem))] rounded-2xl border border-line bg-surface p-2 shadow-2xl shadow-black/50">
-            <div className="px-3 py-2.5">
-              <p className="truncate text-sm font-medium">{name}</p>
-              <p className="truncate text-xs text-muted">{user.email}</p>
+            <div className="flex items-center gap-3 px-3 py-2.5">
+              <Avatar user={user} size={40} />
+              <div className="min-w-0">
+                <p className="truncate text-sm font-medium">{name}</p>
+                <p className="truncate text-xs text-muted">{user.email}</p>
+              </div>
             </div>
             {q && (
               <div className="mx-1 rounded-xl bg-surface-2 px-3 py-3">
@@ -61,11 +66,22 @@ function UserMenu({ account }: { account: Account }) {
                 <p className="mt-2 text-xs text-muted">Resets at midnight your time ({timeUntil(q.resetsAt, now)})</p>
               </div>
             )}
+            <Link
+              role="menuitem"
+              href="/account"
+              onClick={() => setOpen(false)}
+              className="mt-1 flex w-full items-center gap-2.5 rounded-xl px-3 py-2.5 text-sm text-text transition hover:bg-surface-2"
+            >
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" className="text-muted" aria-hidden>
+                <circle cx="12" cy="8" r="3.5" /><path d="M5 20a7 7 0 0 1 14 0" />
+              </svg>
+              Profile &amp; settings
+            </Link>
             <button
               role="menuitem"
               type="button"
               onClick={() => { setOpen(false); void account.signOut(); }}
-              className="mt-1 w-full rounded-xl px-3 py-2.5 text-left text-sm text-muted transition hover:bg-surface-2 hover:text-text cursor-pointer"
+              className="w-full rounded-xl px-3 py-2.5 text-left text-sm text-muted transition hover:bg-surface-2 hover:text-text cursor-pointer"
             >
               Sign out
             </button>
